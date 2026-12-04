@@ -1784,7 +1784,11 @@ static int msm_geni_serial_power_on(struct uart_port *uport)
 	int ret = 0;
 	struct msm_geni_serial_port *port = GET_DEV_PORT(uport);
 
+	if (port->pm_auto_suspend_disable)
+		return 0;
+
 	if (!pm_runtime_enabled(uport->dev)) {
+		pm_runtime_disable(uport->dev);
 		if (pm_runtime_status_suspended(uport->dev)) {
 			struct uart_state *state = uport->state;
 			struct tty_port *tport = &state->port;
@@ -1792,7 +1796,6 @@ static int msm_geni_serial_power_on(struct uart_port *uport)
 
 			UART_LOG_DBG(port->ipc_log_pwr, uport->dev,
 					"%s:Manual resume\n", __func__);
-			pm_runtime_disable(uport->dev);
 			ret = msm_geni_serial_runtime_resume(uport->dev);
 			if (ret) {
 				UART_LOG_DBG(port->ipc_log_pwr, uport->dev,
@@ -1802,18 +1805,21 @@ static int msm_geni_serial_power_on(struct uart_port *uport)
 				pm_runtime_get_noresume(uport->dev);
 				pm_runtime_set_active(uport->dev);
 			}
-			pm_runtime_enable(uport->dev);
 			if (lock)
 				mutex_unlock(&tport->mutex);
+		} else {
+			pm_runtime_get_noresume(uport->dev);
 		}
-	} else {
-		ret = pm_runtime_get_sync(uport->dev);
-		if (ret < 0) {
-			UART_LOG_DBG(port->ipc_log_pwr, uport->dev, "%s Err\n", __func__);
-			pm_runtime_put_noidle(uport->dev);
-			pm_runtime_set_suspended(uport->dev);
-			return ret;
-		}
+		pm_runtime_enable(uport->dev);
+		return ret;
+	}
+
+	ret = pm_runtime_get_sync(uport->dev);
+	if (ret < 0) {
+		UART_LOG_DBG(port->ipc_log_pwr, uport->dev, "%s Err\n", __func__);
+		pm_runtime_put_noidle(uport->dev);
+		pm_runtime_set_suspended(uport->dev);
+		return ret;
 	}
 	return 0;
 }
@@ -1823,16 +1829,17 @@ static void msm_geni_serial_power_off(struct uart_port *uport)
 	struct msm_geni_serial_port *port = GET_DEV_PORT(uport);
 	int usage_count = atomic_read(&uport->dev->power.usage_count);
 
+	if (port->pm_auto_suspend_disable)
+		return;
+
 	if (!usage_count) {
 		UART_LOG_DBG(port->ipc_log_pwr, uport->dev, "%s: Usage Count is already 0\n",
 								__func__);
 		return;
 	}
 
-	if (pm_runtime_enabled(uport->dev)) {
-		pm_runtime_mark_last_busy(uport->dev);
-		pm_runtime_put_autosuspend(uport->dev);
-	}
+	pm_runtime_mark_last_busy(uport->dev);
+	pm_runtime_put_autosuspend(uport->dev);
 }
 
 /*
@@ -3323,7 +3330,7 @@ static void msm_geni_serial_start_tx(struct uart_port *uport)
 		goto exit_start_tx;
 	}
 
-	if (!uart_console(uport) && pm_runtime_enabled(uport->dev)) {
+	if (!uart_console(uport) && !msm_port->pm_auto_suspend_disable) {
 		if (msm_port->xfer_mode != GENI_GPI_DMA || !pm_runtime_active(uport->dev)) {
 			UART_LOG_DBG(msm_port->ipc_log_misc, uport->dev,
 				     "%s: Power on.\n", __func__);
@@ -3366,8 +3373,8 @@ static void msm_geni_serial_start_tx(struct uart_port *uport)
 			msm_port->uart_kpi_tx[msm_port->kpi_idx].xfer_req_sw.time_stamp =
 									sched_clock();
 		}
-		if (msm_geni_serial_prep_dma_tx(uport) == -EPERM) {
-			UART_LOG_DBG(msm_port->ipc_log_tx, uport->dev, "%s: tx_en=0,\n",
+		if (msm_geni_serial_prep_dma_tx(uport)) {
+			UART_LOG_DBG(msm_port->ipc_log_tx, uport->dev, "%s: tx prep failed\n",
 				     __func__);
 			goto exit_start_tx;
 		}
@@ -4202,9 +4209,8 @@ static int msm_geni_serial_handle_dma_tx(struct uart_port *uport)
 
 	msm_port->xmit_size = 0;
 
-	if (!kfifo_is_empty(&tport->xmit_fifo))
-		msm_geni_serial_prep_dma_tx(uport);
-	else {
+	if (kfifo_is_empty(&tport->xmit_fifo) ||
+	    msm_geni_serial_prep_dma_tx(uport)) {
 		/*
 		 * This will balance out the power vote put in during start_tx
 		 * allowing the device to suspend.
@@ -4829,6 +4835,12 @@ static void msm_geni_serial_shutdown(struct uart_port *uport)
 		if (msm_port->pm_auto_suspend_disable)
 			disable_irq(uport->irq);
 
+		if (msm_port->wakeup_irq > 0) {
+			atomic_set(&msm_port->check_wakeup_byte, 0);
+			complete(&msm_port->wakeup_comp);
+			cancel_delayed_work_sync(&msm_port->wakeup_irq_dwork);
+		}
+
 		votes = (self_vote ? 1 : 0) + msm_port->ioctl_count;
 		if (msm_port->ioctl_count) {
 			UART_LOG_DBG(msm_port->ipc_log_pwr, uport->dev,
@@ -4876,7 +4888,8 @@ static void msm_geni_serial_shutdown(struct uart_port *uport)
 					     __func__);
 		}
 
-		if (!IS_ERR_OR_NULL(msm_port->serial_rsc.geni_gpio_shutdown)) {
+		if (!pm_runtime_active(uport->dev) &&
+		    !IS_ERR_OR_NULL(msm_port->serial_rsc.geni_gpio_shutdown)) {
 			ret = pinctrl_select_state(
 				msm_port->serial_rsc.geni_pinctrl,
 				msm_port->serial_rsc.geni_gpio_shutdown);
@@ -5106,7 +5119,20 @@ static int msm_geni_serial_startup(struct uart_port *uport)
 		if (atomic_read(&msm_port->is_clock_off)) {
 			dev_err(uport->dev, "%s: clocks are off, resources_on failed earlier\n",
 				__func__);
-			return -EIO;
+			ret = -EIO;
+			goto exit_startup;
+		}
+
+		if (!IS_ERR_OR_NULL(msm_port->serial_rsc.geni_gpio_active)) {
+			ret = pinctrl_select_state(
+				msm_port->serial_rsc.geni_pinctrl,
+				msm_port->serial_rsc.geni_gpio_active);
+			if (ret) {
+				dev_err(uport->dev,
+					"%s: Failed to select active pinctrl %d\n",
+					__func__, ret);
+				goto exit_startup;
+			}
 		}
 	}
 
@@ -7079,6 +7105,11 @@ static int msm_geni_serial_sys_resume(struct device *dev)
 		uart_resume_port((struct uart_driver *)uport->private_data,
 									uport);
 		IPC_LOG_MSG(port->console_log, "%s end %d", __func__, true);
+	} else if (!uart_console(uport) && pm_runtime_enabled(dev) &&
+		   pm_runtime_active(dev) &&
+		   !atomic_read(&dev->power.usage_count)) {
+		pm_runtime_mark_last_busy(dev);
+		pm_request_autosuspend(dev);
 	}
 	geni_capture_stop_time(&port->se, port->ipc_log_kpi,
 			       __func__, port->uart_kpi, start_time, 0, 0);
