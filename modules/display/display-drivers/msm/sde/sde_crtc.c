@@ -2756,7 +2756,7 @@ static void _sde_crtc_set_frame_data_buffers(struct drm_crtc *crtc,
 		return;
 	}
 
-	spin_lock(&sde_crtc->frame_data_lock);
+	mutex_lock(&sde_crtc->frame_data_lock);
 
 	if (!ctrl.num_buffers) {
 		SDE_DEBUG("clearing frame data buffers");
@@ -2780,7 +2780,7 @@ static void _sde_crtc_set_frame_data_buffers(struct drm_crtc *crtc,
 	}
 
 exit:
-	spin_unlock(&sde_crtc->frame_data_lock);
+	mutex_unlock(&sde_crtc->frame_data_lock);
 	return;
 }
 
@@ -2819,7 +2819,7 @@ static void sde_crtc_get_frame_data(struct drm_crtc *crtc)
 
 	sde_crtc = to_sde_crtc(crtc);
 
-	spin_lock(&sde_crtc->frame_data_lock);
+	mutex_lock(&sde_crtc->frame_data_lock);
 	frame_data = &sde_crtc->frame_data;
 
 	if (frame_data->cnt) {
@@ -2843,7 +2843,7 @@ static void sde_crtc_get_frame_data(struct drm_crtc *crtc)
 
 	if (frame_data->cnt)
 		_sde_crtc_frame_data_notify(crtc, data);
-	spin_unlock(&sde_crtc->frame_data_lock);
+	mutex_unlock(&sde_crtc->frame_data_lock);
 }
 
 static void sde_crtc_frame_event_cb(void *data, u32 event, ktime_t ts)
@@ -8301,7 +8301,7 @@ struct drm_crtc *sde_crtc_init(struct drm_device *dev, struct drm_plane *plane)
 	mutex_init(&sde_crtc->crtc_lock);
 	spin_lock_init(&sde_crtc->spin_lock);
 	spin_lock_init(&sde_crtc->event_spin_lock);
-	spin_lock_init(&sde_crtc->frame_data_lock);
+	mutex_init(&sde_crtc->frame_data_lock);
 	atomic_set(&sde_crtc->frame_pending, 0);
 
 	sde_crtc->enabled = false;
