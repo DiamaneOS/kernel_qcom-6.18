@@ -11248,8 +11248,11 @@ static int cam_isp_packet_generic_blob_handler(void *user_data,
 		prepare_hw_data = (struct cam_isp_prepare_hw_update_data  *)
 			prepare->priv;
 
-		memcpy(&prepare_hw_data->bw_clk_config.bw_config, bw_config,
+		/* The copy holds num_rdi votes, the prepare data room for all of them. */
+		memset(&prepare_hw_data->bw_clk_config.bw_config, 0,
 			sizeof(prepare_hw_data->bw_clk_config.bw_config));
+		memcpy(&prepare_hw_data->bw_clk_config.bw_config, bw_config,
+			min(bw_config_size, sizeof(prepare_hw_data->bw_clk_config.bw_config)));
 		ife_mgr_ctx->bw_config_version = CAM_ISP_BW_CONFIG_V1;
 		prepare_hw_data->bw_clk_config.bw_config_valid = true;
 		cam_common_mem_free(bw_config);
