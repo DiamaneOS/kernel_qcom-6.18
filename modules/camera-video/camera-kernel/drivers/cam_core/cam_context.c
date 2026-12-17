@@ -38,6 +38,7 @@ int cam_context_shutdown(struct cam_context *ctx)
 {
 	int rc = 0;
 	struct cam_release_dev_cmd cmd;
+	bool put_ctx = false;
 
 	if (ctx->state > CAM_CTX_AVAILABLE && ctx->state < CAM_CTX_STATE_MAX) {
 		cmd.session_handle = ctx->session_hdl;
@@ -48,7 +49,7 @@ int cam_context_shutdown(struct cam_context *ctx)
 				"context release failed for dev_name %s",
 				ctx->dev_name);
 		else
-			cam_context_putref(ctx);
+			put_ctx = true;
 	} else {
 		CAM_WARN(CAM_CORE,
 			"dev %s context id %u state %d invalid to release hdl",
@@ -65,6 +66,10 @@ int cam_context_shutdown(struct cam_context *ctx)
 		else
 			ctx->dev_hdl = -1;
 	}
+
+	/* Last: the context can be reused once the reference is gone. */
+	if (put_ctx)
+		cam_context_putref(ctx);
 
 	return rc;
 }
