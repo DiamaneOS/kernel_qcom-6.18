@@ -12,6 +12,7 @@
 #include "cam_vfe_hw_intf.h"
 #include "cam_isp_packet_parser.h"
 #include "cam_debug_util.h"
+#include "cam_common_util.h"
 #include "cam_isp_hw_mgr_intf.h"
 
 static void cam_isp_add_update_entry(
@@ -150,7 +151,8 @@ static int cam_isp_update_dual_config(
 	uint32_t                            out_max)
 {
 	int rc = -EINVAL;
-	struct cam_isp_dual_config                 *dual_config;
+	struct cam_isp_dual_config                 *dual_config = NULL;
+	struct cam_isp_dual_config                 *dual_config_u;
 	struct cam_isp_hw_mgr_res                  *hw_mgr_res;
 	struct cam_isp_resource_node               *res;
 	struct cam_isp_hw_dual_isp_update_args      dual_isp_update_args;
@@ -158,7 +160,8 @@ static int cam_isp_update_dual_config(
 	uint32_t                                    ports_plane_idx;
 	size_t                                      len = 0, remain_len = 0;
 	uint32_t                                   *cpu_addr;
-	uint32_t                                    i, j;
+	uint32_t                                    i, j, num_ports;
+	size_t                                      stripes_size;
 
 	CAM_DBG(CAM_ISP, "cmd des size %d, length: %d",
 		cmd_desc->size, cmd_desc->length);
@@ -177,16 +180,40 @@ static int cam_isp_update_dual_config(
 	}
 	remain_len = len - cmd_desc->offset;
 	cpu_addr += (cmd_desc->offset / 4);
-	dual_config = (struct cam_isp_dual_config *)cpu_addr;
+	dual_config_u = (struct cam_isp_dual_config *)cpu_addr;
 
-	if ((dual_config->num_ports *
-		sizeof(struct cam_isp_dual_stripe_config)) >
+	/*
+	 * User space shares the buffer. The stripes are read per split and per
+	 * output port id, so the whole table is checked and used from a copy.
+	 */
+	num_ports = READ_ONCE(dual_config_u->num_ports);
+	if (!num_ports) {
+		cam_mem_put_cpu_buf(cmd_desc->mem_handle);
+		return 0;
+	}
+	if (num_ports > (out_max & 0xFF)) {
+		CAM_ERR(CAM_ISP, "invalid num_ports %u for size_isp_out %u",
+			num_ports, (out_max & 0xFF));
+		cam_mem_put_cpu_buf(cmd_desc->mem_handle);
+		return -EINVAL;
+	}
+	stripes_size = (size_t)num_ports * CAM_ISP_HW_SPLIT_MAX *
+		CAM_PACKET_MAX_PLANES * sizeof(struct cam_isp_dual_stripe_config);
+	if (stripes_size >
 		(remain_len - offsetof(struct cam_isp_dual_config, stripes))) {
 		CAM_ERR(CAM_ISP, "not enough buffer for all the dual configs");
 		cam_mem_put_cpu_buf(cmd_desc->mem_handle);
 		return -EINVAL;
 	}
-	for (i = 0; i < dual_config->num_ports; i++) {
+	rc = cam_common_mem_kdup((void **)&dual_config, dual_config_u,
+		offsetof(struct cam_isp_dual_config, stripes) + stripes_size);
+	if (rc) {
+		cam_mem_put_cpu_buf(cmd_desc->mem_handle);
+		return rc;
+	}
+	dual_config->num_ports = num_ports;
+
+	for (i = 0; i < num_ports; i++) {
 
 		if (i >= (out_max & 0xFF)) {
 			CAM_ERR(CAM_ISP,
@@ -197,7 +224,7 @@ static int cam_isp_update_dual_config(
 		}
 
 		for (j = 0; j < CAM_ISP_HW_SPLIT_MAX; j++) {
-			ports_plane_idx = (j * (dual_config->num_ports *
+			ports_plane_idx = (j * (num_ports *
 				CAM_PACKET_MAX_PLANES)) +
 				(i * CAM_PACKET_MAX_PLANES);
 
@@ -235,6 +262,15 @@ static int cam_isp_update_dual_config(
 				res->res_id >= out_max)
 				continue;
 
+			/* The bus reads this port's stripes at its id. */
+			if ((res->res_id & 0xFF) >= num_ports) {
+				CAM_ERR(CAM_ISP,
+					"out res 0x%x beyond num_ports %u",
+					res->res_id, num_ports);
+				rc = -EINVAL;
+				goto end;
+			}
+
 			dual_isp_update_args.split_id = j;
 			dual_isp_update_args.res      = res;
 			dual_isp_update_args.dual_cfg = dual_config;
@@ -249,6 +285,7 @@ static int cam_isp_update_dual_config(
 	}
 
 end:
+	cam_common_mem_free(dual_config);
 	cam_mem_put_cpu_buf(cmd_desc->mem_handle);
 	return rc;
 }
