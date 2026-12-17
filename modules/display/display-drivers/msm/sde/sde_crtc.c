@@ -2764,7 +2764,8 @@ static void _sde_crtc_set_frame_data_buffers(struct drm_crtc *crtc,
 		goto exit;
 	}
 
-	if (ctrl.num_buffers + sde_crtc->frame_data.cnt > SDE_FRAME_DATA_BUFFER_MAX) {
+	if (ctrl.num_buffers > SDE_FRAME_DATA_BUFFER_MAX ||
+			ctrl.num_buffers > SDE_FRAME_DATA_BUFFER_MAX - sde_crtc->frame_data.cnt) {
 		SDE_ERROR("invalid number of buffers %d, cur num:%d", ctrl.num_buffers,
 				sde_crtc->frame_data.cnt);
 		goto exit;
