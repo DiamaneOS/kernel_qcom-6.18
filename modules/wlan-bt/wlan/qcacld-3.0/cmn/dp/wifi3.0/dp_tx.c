@@ -6938,11 +6938,17 @@ more_data:
 				goto next_desc;
 			}
 
+			/*
+			 * A completion for a descriptor that is not queued (a
+			 * repeated or stale cookie) would free its buffer
+			 * again: drop it, as an invalid cookie is dropped.
+			 */
 			if (!(tx_desc->flags & DP_TX_DESC_FLAG_ALLOCATED) ||
 				!(tx_desc->flags & DP_TX_DESC_FLAG_QUEUED_TX)) {
 				dp_tx_comp_alert("Txdesc invalid, flgs = %x,id = %d",
 						 tx_desc->flags, tx_desc->id);
-				qdf_assert_always(0);
+				DP_STATS_INC(soc, tx.invalid_tx_comp_desc, 1);
+				continue;
 			}
 
 			/* Collect hw completion contents */
