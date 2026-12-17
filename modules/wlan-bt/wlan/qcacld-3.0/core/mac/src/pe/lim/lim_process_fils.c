@@ -758,6 +758,12 @@ static QDF_STATUS lim_process_auth_wrapped_data(struct pe_session *pe_session,
 	if (!fils_info)
 		return QDF_STATUS_E_FAILURE;
 
+	/* Code, identifier, length, type, flags and sequence come first. */
+	if (data_len < 8) {
+		pe_err("wrapped data too short: %u", data_len);
+		return QDF_STATUS_E_INVAL;
+	}
+
 	pe_debug("trying to process the wrappped data");
 
 	code = *wrapped_data;
@@ -798,6 +804,10 @@ static QDF_STATUS lim_process_auth_wrapped_data(struct pe_session *pe_session,
 	new_len = lim_process_fils_eap_tlv(pe_session,
 				wrapped_data, remaining_len);
 
+	if (!new_len) {
+		pe_err("invalid EAP TLVs in wrapped data");
+		return QDF_STATUS_E_INVAL;
+	}
 	wrapped_data += remaining_len - new_len;
 	remaining_len = new_len;
 	/* Remove cryptosuite */
@@ -806,7 +816,8 @@ static QDF_STATUS lim_process_auth_wrapped_data(struct pe_session *pe_session,
 	remaining_len--;
 
 	auth_tag_len = lim_get_auth_tag_len(crypto);
-	if (auth_tag_len < 0 || (uint32_t)auth_tag_len > remaining_len) {
+	/* The tag ends the data: anything else leaves the hash uncomputed. */
+	if (auth_tag_len < 0 || (uint32_t)auth_tag_len != remaining_len) {
 		pe_err("invalid auth tag len %d remaining %u", auth_tag_len,
 		       remaining_len);
 		return QDF_STATUS_E_INVAL;
