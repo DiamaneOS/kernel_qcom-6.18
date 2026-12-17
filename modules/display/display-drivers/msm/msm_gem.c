@@ -1339,6 +1339,7 @@ int msm_gem_get_buffer(struct drm_gem_object *gem,
 	struct msm_gem_object *msm_gem;
 	uint32_t size;
 	uint64_t iova_aligned;
+	void *vaddr;
 	int ret = -EINVAL;
 
 	if (!gem) {
@@ -1351,7 +1352,7 @@ int msm_gem_get_buffer(struct drm_gem_object *gem,
 	size = PAGE_ALIGN(gem->size);
 	if (size < (align_size + GUARD_BYTES)) {
 		DRM_ERROR("invalid gem size");
-		goto exit;
+		return ret;
 	}
 
 	msm_gem_smmu_address_space_get(dev, MSM_SMMU_DOMAIN_UNSECURE);
@@ -1359,21 +1360,22 @@ int msm_gem_get_buffer(struct drm_gem_object *gem,
 	if (PTR_ERR(msm_gem->aspace) == -ENODEV) {
 		DRM_DEBUG("IOMMU not present, relying on VRAM.");
 	} else if (IS_ERR_OR_NULL(msm_gem->aspace)) {
-		ret = PTR_ERR(msm_gem->aspace);
+		ret = msm_gem->aspace ? PTR_ERR(msm_gem->aspace) : -EINVAL;
 		DRM_ERROR("failed to get aspace");
-		goto exit;
+		return ret;
 	}
 
+	/* msm_gem_put_iova() takes nothing back: only the mapping is counted. */
 	ret = msm_gem_get_iova(gem, msm_gem->aspace, &msm_gem->iova);
 	if (ret) {
 		DRM_ERROR("failed to get the iova ret %d", ret);
-		goto exit;
+		return ret;
 	}
 
-	msm_gem_get_vaddr(gem);
-	if (IS_ERR_OR_NULL(msm_gem->vaddr)) {
+	vaddr = msm_gem_get_vaddr(gem);
+	if (IS_ERR_OR_NULL(vaddr)) {
 		DRM_ERROR("failed to get vaddr");
-		goto exit;
+		return vaddr ? PTR_ERR(vaddr) : -ENOMEM;
 	}
 
 	iova_aligned = (msm_gem->iova + GUARD_BYTES) & ALIGNED_OFFSET;
@@ -1381,11 +1383,6 @@ int msm_gem_get_buffer(struct drm_gem_object *gem,
 	msm_gem->iova = msm_gem->iova + msm_gem->offset;
 
 	return 0;
-
-exit:
-	msm_gem_put_buffer(gem);
-
-	return ret;
 }
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 19, 0))

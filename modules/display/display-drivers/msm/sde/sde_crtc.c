@@ -2710,6 +2710,7 @@ static int _sde_crtc_get_frame_data_buffer(struct drm_crtc *crtc, uint32_t fd)
 {
 	struct sde_crtc *sde_crtc;
 	struct sde_frame_data_buffer *buf;
+	int ret;
 
 	sde_crtc = to_sde_crtc(crtc);
 
@@ -2733,8 +2734,12 @@ static int _sde_crtc_get_frame_data_buffer(struct drm_crtc *crtc, uint32_t fd)
 		return -EINVAL;
 	}
 
-	return msm_gem_get_buffer(buf->gem, crtc->dev, buf->fb,
+	ret = msm_gem_get_buffer(buf->gem, crtc->dev, buf->fb,
 			sizeof(struct sde_drm_frame_data_packet));
+	if (ret)
+		buf->gem = NULL;
+
+	return ret;
 }
 
 static void _sde_crtc_set_frame_data_buffers(struct drm_crtc *crtc,
