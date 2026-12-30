@@ -21,6 +21,8 @@
 #include <linux/delay.h>
 #include <linux/kref.h>
 #include <linux/signal.h>
+#include <linux/pid.h>
+#include <linux/sched/signal.h>
 #include <linux/msm_ion.h>
 #include <linux/mem-buf.h>
 #include <linux/of_platform.h>
@@ -326,6 +328,8 @@ struct smcinvoke_server_info {
 	struct hlist_node hash;
 	struct list_head pending_cbobjs;
 	uint8_t is_server_suspended;
+	/* Process of the accept thread that set is_server_suspended last */
+	struct pid *suspended_tgid;
 };
 
 struct smcinvoke_cbobj {
@@ -415,8 +419,30 @@ static void destroy_cb_server(struct kref *kref)
 			struct smcinvoke_server_info, ref_cnt);
 	if (server) {
 		hash_del(&server->hash);
+		put_pid(server->suspended_tgid);
 		kfree(server);
 	}
+}
+
+/*
+ * An accept thread that is killed after it was marked as suspended never comes
+ * back to clear the mark. The waiting thread may even belong to the same
+ * process, which closes its last objects. Treat such a server as defunct, as
+ * after a kill at any other time.
+ */
+static void check_suspended_cb_server(struct smcinvoke_server_info *server)
+{
+	struct task_struct *task;
+
+	mutex_lock(&g_smcinvoke_lock);
+	if (server->suspended_tgid) {
+		rcu_read_lock();
+		task = pid_task(server->suspended_tgid, PIDTYPE_TGID);
+		if (!task || (READ_ONCE(task->signal->flags) & SIGNAL_GROUP_EXIT))
+			server->state = SMCINVOKE_SERVER_STATE_DEFUNCT;
+		rcu_read_unlock();
+	}
+	mutex_unlock(&g_smcinvoke_lock);
 }
 
 /*
@@ -1780,6 +1806,7 @@ static void process_tzcb_req(void *buf, size_t buf_len, struct file **arr_filp)
 		 */
 		if (srvr_info->is_server_suspended > 0) {
 			cbobj_retries = 0;
+			check_suspended_cb_server(srvr_info);
 		} else {
 			cbobj_retries++;
 		}
@@ -2727,6 +2754,8 @@ start_waiting_for_requests:
 				server_info->is_server_suspended =
 						SET_BIT(server_info->is_server_suspended,
 							(current->pid)%DEFAULT_CB_OBJ_THREAD_CNT);
+				put_pid(server_info->suspended_tgid);
+				server_info->suspended_tgid = get_pid(task_tgid(current));
 			} else {
 				smci_err_ratelimited("Setting pid:%d, server id : %d state to defunct\n",
 						current->pid, server_info->server_id);
