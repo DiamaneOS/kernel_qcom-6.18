@@ -27,6 +27,7 @@ void slim_msg_response(struct slim_controller *ctrl, u8 *reply, u8 tid, u8 len)
 {
 	struct slim_msg_txn *txn;
 	struct slim_val_inf *msg;
+	struct completion *comp;
 	unsigned long flags;
 
 	spin_lock_irqsave(&ctrl->txn_lock, flags);
@@ -49,8 +50,10 @@ void slim_msg_response(struct slim_controller *ctrl, u8 *reply, u8 tid, u8 len)
 	if (len > msg->num_bytes)
 		len = msg->num_bytes;
 	memcpy_fromio(msg->rbuf, reply, len);
-	if (txn->comp)
-		complete(txn->comp);
+	/* A timeout clears txn->comp without the lock, so read it once */
+	comp = READ_ONCE(txn->comp);
+	if (comp)
+		complete(comp);
 	spin_unlock_irqrestore(&ctrl->txn_lock, flags);
 
 	/* Remove runtime-pm vote now that response was received for TID txn */
@@ -171,7 +174,8 @@ int slim_do_transfer(struct slim_controller *ctrl, struct slim_msg_txn *txn)
 
 	ret = ctrl->xfer_msg(ctrl, txn);
 
-	if (ret == -ETIMEDOUT)
+	/* No reply is expected after an error, and txn is gone on return */
+	if (ret)
 		slim_free_txn_tid(ctrl, txn);
 
 	if (!ret && need_tid && !txn->msg->comp) {
@@ -191,7 +195,7 @@ int slim_do_transfer(struct slim_controller *ctrl, struct slim_msg_txn *txn)
 			txn->mt, txn->mc, txn->la, ret);
 
 slim_xfer_err:
-	if (!clk_pause_msg && (txn->tid == 0  || ret == -ETIMEDOUT)) {
+	if (!clk_pause_msg && (txn->tid == 0  || ret)) {
 		/*
 		 * remove runtime-pm vote if this was TX only, or
 		 * if there was error during this transaction
