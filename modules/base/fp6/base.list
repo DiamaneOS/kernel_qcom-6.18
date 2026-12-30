@@ -112,6 +112,7 @@ drivers/dma-buf/heaps/deferred-free-helper
 drivers/dma-buf/heaps/qcom_dma_heaps
 drivers/misc/qseecom_proxy
 vendor/securemsm-kernel/smcinvoke_dlkm
+vendor/securemsm-kernel/qcedev_smmu_dlkm
 drivers/soc/qcom/panel_event_notifier
 drivers/power/supply/qti_battery_charger
 drivers/mmc/host/sdhci-msm

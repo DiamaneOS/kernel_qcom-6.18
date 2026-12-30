@@ -2335,6 +2335,23 @@ ddk_module(
 )
 
 ddk_module(
+    name = "qcedev_smmu_dlkm",
+    out = "qcedev_smmu_dlkm.ko",
+    srcs = [
+        "vendor/securemsm-kernel/crypto-qti/qcedev_smmu.c",
+    ],
+    includes = [
+        "vendor/securemsm-kernel/include/uapi",
+    ],
+    config = ":config",
+    kernel_build = "//devices/fairphone/fp6/kernel:fp6_aarch64",
+    deps = [
+        ":headers",
+        ":mem_buf_dev",
+    ],
+)
+
+ddk_module(
     name = "panel_event_notifier",
     out = "panel_event_notifier.ko",
     srcs = [

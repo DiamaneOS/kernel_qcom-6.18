@@ -191,6 +191,7 @@ node	row	compatible
 /soc/power-controller@c300000	41	qcom,aoss-qmp
 /soc/privacy-switch	174	de.diamaneos,privacy-switch
 /soc/psci	119	arm,psci-1.0
+/soc/qcedev@1de0000	325	qcom,qcedev
 /soc/qcedev@1de0000/qcom_cedev_ns_cb	286	qcom,qcedev,context-bank
 /soc/qcedev@1de0000/qcom_cedev_s_cb	286	qcom,qcedev,context-bank
 /soc/qcom,audio-pkt-core-platform	175	qcom,audio-pkt-core-platform

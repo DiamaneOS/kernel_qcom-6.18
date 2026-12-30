@@ -121,13 +121,17 @@
 };
 
 /*
- * No driver of the 6.18 set binds qcom,qcedev (none under modules/, none in the
- * core), so both interconnect providers wait for the node in sync_state, keep
- * their boot votes and the SoC never reaches AOSD or CXSD. No domain opens
- * /dev/qce on these builds.
+ * TrustZone gets the addresses for the crypto engine from the Widevine service.
+ * With a wrong one the request has to fail. Without this property the kernel
+ * stops at a fault of these SMMU domains. The first is the engine's own, which
+ * the bank for normal buffers shares, the second the bank for protected ones.
  */
 &qcom_cedev {
-	status = "disabled";
+	qcom,iommu-faults = "non-fatal";
+
+	qcom_cedev_s_cb {
+		qcom,iommu-faults = "non-fatal";
+	};
 };
 
 /*

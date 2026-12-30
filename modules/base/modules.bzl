@@ -2038,6 +2038,17 @@ def register_modules(registry):
         ],
         copts = ["-Wno-#pragma-messages"],
     )
+    registry.register(
+        name = "vendor/securemsm-kernel/qcedev_smmu_dlkm",
+        out = "qcedev_smmu_dlkm.ko",
+        config = "CONFIG_QCOM_QCEDEV_SMMU",
+        srcs = [
+            "vendor/securemsm-kernel/crypto-qti/qcedev_smmu.c",
+        ],
+        includes = [
+            "vendor/securemsm-kernel/include/uapi",
+        ],
+    )
     # battery
     registry.register(
         name = "drivers/soc/qcom/panel_event_notifier",

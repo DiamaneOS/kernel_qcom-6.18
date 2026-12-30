@@ -114,12 +114,27 @@ def ramoops_static_reg(t):
 
 
 @check
-def qcedev_off(t):
-    """No driver binds qcom,qcedev, so the node would hold up sync_state of its interconnect providers."""
+def crypto_engine(t):
+    """qcedev_smmu.c takes the path to memory by name and one context bank for each kind of buffer.
+    arm-smmu.c reads the fault model of a domain from the first device in it."""
     path = '/soc/qcedev@1de0000'
-    if t.strings(path, 'status') != ['disabled']:
-        return ['%s status is %s, want disabled' % (path, t.strings(path, 'status'))]
-    return []
+    normal, secure = path + '/qcom_cedev_ns_cb', path + '/qcom_cedev_s_cb'
+    out = []
+    for node in (path, normal, secure):
+        if t.strings(node, 'status') not in (None, ['ok'], ['okay']):
+            out.append('%s status is %s, want it on' % (node, t.strings(node, 'status')))
+        if t.prop(node, 'iommus') is None:
+            out.append('%s has no iommus' % node)
+    if t.strings(path, 'interconnect-names') != ['data_path']:
+        out.append('interconnect-names is %s, want data_path' % t.strings(path, 'interconnect-names'))
+    if t.prop(normal, 'qcom,secure-context-bank') is not None or t.prop(secure, 'qcom,secure-context-bank') is None:
+        out.append('qcom,secure-context-bank belongs to %s alone' % secure)
+    if t.cells(secure, 'qcom,iommu-vmid') != [9]:
+        out.append('qcom,iommu-vmid is %s, want 9 (CP_BITSTREAM)' % t.cells(secure, 'qcom,iommu-vmid'))
+    for node in (path, secure):
+        if t.strings(node, 'qcom,iommu-faults') != ['non-fatal']:
+            out.append('%s: a fault would stop the kernel' % node)
+    return out
 
 
 @check

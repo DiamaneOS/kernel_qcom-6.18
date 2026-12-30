@@ -52,7 +52,7 @@ Each change is one commit on this branch. The ids are used below and in the tabl
 | C1 | nvmem, modem and CPUCP bindings of the 5.0 drivers | SDAM cells `smb1510_present` (reg size 2) and `ufs_dev` (no empty `bits`), modem `memory-region` without the DTB region, CPUCP `reg-names` | `drivers/nvmem/core.c:816-818` rejects a bit range outside its cell and an empty range, and with it the whole SDAM. `modules/base/drivers/remoteproc/qcom_q6v5_pas.c:1863` takes the CMA area at index 1 when the modem has no DTB firmware. `modules/thermal-dcvs/drivers/soc/qcom/qcom_cpucp.c:241,254` finds `tx` and `rx` by name | `sdam-nvmem-cells`, `modem-memory-region`, `cpucp-reg-names` |
 | C2 | address and size cells on the ten parents the 6.18 core warns for | `#address-cells` and `#size-cells` on ten parents (five in `fp6.dts`, five in the camera, data, dsp and audio techpack files) | `drivers/of/base.c:95-135` warns and walks up the tree for parents that leave them out. The values are the ones the walk found | `explicit-cells` |
 | C3 | ramoops region at a fixed address | `reg` instead of `alloc-ranges` and `size` | `fs/pstore/ram.c:663` takes its memory from the node's `reg`, `drivers/of/platform.c:567` creates the device from it | `ramoops-static-reg` |
-| C4 | crypto engine node off | `qcedev` disabled | No driver in the set binds `qcom,qcedev`, so its interconnect providers wait for it in sync_state | `qcedev-off` |
+| C4 | crypto engine faults not fatal | `qcom,iommu-faults = "non-fatal"` on the `qcedev` node and its bank for protected buffers | `modules/base/drivers/iommu/arm/arm-smmu/arm-smmu.c:1030` stops the kernel at a fault of a domain without it. TrustZone gets the addresses from the Widevine service | `crypto-engine` |
 | C5 | microSD supplies as vmmc and vqmmc | `vmmc-supply` and `vqmmc-supply` | `modules/base/drivers/mmc/host/sdhci-msm.c:2327` `mmc_regulator_get_supply`. The board overlay names them `vdd-supply` and `vdd-io-supply`, which the driver does not read | `sdhci-supplies` |
 | C6 | USB IPA interconnect path on cnoc_main | The `usb-ipa` path of the USB controller ends on `cnoc_main` | `modules/base/drivers/interconnect/qcom/volcano.c:2002-2007` keeps `SLAVE_IPA_CFG` on `cnoc_main`. With `cnoc_cfg` the xlate returns no node, `of_icc_get_by_index` logs "error finding dst node" (through `dev_err_probe`) and `modules/base/drivers/usb/dwc3/dwc3-msm-core.c:6946-6950` drops the path. The vote has not run on any build | `usb-ipa-interconnect-provider` |
 | C7 | merge with Qualcomm's fdtoverlay and compare child order | `build-fp6.sh` merges with `fdtoverlay` and `fdtoverlaymerge` of `qcom-dtc/`, `dtdiff.py` compares the order of the children | The 6.18 libfdt inserts each added subnode before the existing ones, which reverses the children of 62 parents | `dtdiff.py` |
@@ -71,8 +71,8 @@ Before the audit the build applied C1 to C5 as binary edits of the compiled base
   A "Missing '#address-cells'" line naming a parent would mean a node the scan does not see.
 - C3: `dmesg | grep -i ramoops` reports the region at 0x9fe000000. After a reboot `/sys/fs/pstore` holds the console
   record.
-- C4: `dmesg | grep -i sync_state` shows the interconnect providers finishing. In suspend the SoC reaches AOSD and
-  CXSD (sleep statistics).
+- C4: `/dev/qce` exists, `dmesg | grep -i sync_state` shows the interconnect providers finishing, and in suspend the SoC
+  reaches AOSD and CXSD (sleep statistics), also while the node is open.
 - C5 and C9: with a card inserted `dmesg | grep mmc1` shows the card, the card mounts, and removing it is noticed. With the card
   in use `/sys/kernel/debug/regulator/regulator_summary` shows `pm7550_l13` at 2960 mV and `pm7550_l23` at 2900 mV for 3.3 V
   signalling (1800 mV after a UHS card switched). Read a large file for the speed.
@@ -83,8 +83,8 @@ Before the audit the build applied C1 to C5 as binary edits of the compiled base
 ## How the audit was done
 
 The audit covers every node with status `okay` (or no status) and a compatible in the merged tree (the base with the
-SKU 608 overlay applied): 696 nodes. They fall into 324 groups (same compatible list and same driver), one row
-each in the table below. Thirteen nodes sit under a disabled parent and are listed too.
+SKU 608 overlay applied): 697 nodes. They fall into 325 groups (same compatible list and same driver), one row
+each in the table below. Eleven nodes sit under a disabled parent and are listed too.
 
 1. A script matched each compatible with the match tables of the vendor modules under `modules/` and the 6.18 core
    (kernel_common-6.18 at `03c6a8d2a`), collected the property reads of the driver (`of_property_read_*`,
@@ -412,7 +412,7 @@ Paths: vendor driver paths in the table are relative to `modules/`. Core driver 
 | 283 | `qcom,gic-intr-routing` (1 node, e.g. `/soc/gic-interrupt-router`) | none | GIC class0 and class1 CPU routing helper (qcom,gic-class0-cpus). Not in the set, the GIC keeps its default routing. | no driver |
 | 284 | `qcom,ipcc-self-ping` (4 nodes, e.g. `/soc/ipcc-self-ping-adsp`) | none | IPCC self-ping test clients (interrupts-extended, mboxes) for the remote processors. Test code, not in the set. | no driver |
 | 285 | `qcom,limits-stat` (1 node, e.g. `/soc/limits-stat`) | none | Limits statistics (qcom,limits-stat-sensor-names). Debug statistics, not in the set. | no driver |
-| 286 | `qcom,qcedev,context-bank` (2 nodes, e.g. `/soc/qcedev@1de0000/qcom_cedev_ns_cb`) | none | Context banks of the qcedev node, which is switched off (C4). Nothing probes them. | no driver |
+| 286 | `qcom,qcedev,context-bank` (2 nodes, e.g. `/soc/qcedev@1de0000/qcom_cedev_ns_cb`) | base/vendor/securemsm-kernel/crypto-qti/qcedev_smmu.c. Reads: qcom,secure-context-bank, qcom,iommu-vmid | Context banks of the crypto engine, one for normal and one for protected buffers. The driver binds them when it adds the engine's child devices. | ok |
 | 287 | `qcom,core-hang-detect` (1 node, e.g. `/soc/qcom,chd`) | none | Core hang detect (qcom,chd-percpu-info). Debug watchdog helper, not in the set. | no driver |
 | 288 | `qcom,thermal-pause` (1 node, e.g. `/soc/qcom,cpu-pause`) | none | Provider of the cpuN-pause cooling devices that 13 thermal cooling maps name. thermal_pause.ko needs the WALT scheduler hooks and is not ported (census: scheduler and vm hooks). The cooling devices never register, so those maps bind nothing. See findings. | finding F8 |
 | 289 | `qcom,cpu-vendor-hooks` (1 node, e.g. `/soc/qcom,cpu-vendor-hooks`) | none | Empty node for a vendor hook module that is not in the set. | no driver |
@@ -451,6 +451,7 @@ Paths: vendor driver paths in the table are relative to `modules/`. Core driver 
 | 322 | `qcom,tlmm-vm-test` (1 node, e.g. `/soc/tlmm-vm-test`) | none | TLMM VM test node. Not in the set. | no driver |
 | 323 | `qcom,tz-log` (1 node, e.g. `/soc/tz-log@14680720`) | none | TrustZone log reader (hyplog offsets, reg). No tz_log driver in the set. Debug only. | no driver |
 | 324 | `qcom,usb-audio-qmi-dev` (1 node, e.g. `/soc/usb_audio_qmi_dev`) | none | USB audio offload device (iommus, usb-audio-intr-num). No usb audio offload driver in the set. USB audio uses the normal USB audio class path. | no driver |
+| 325 | `qcom,qcedev` (1 node, e.g. `/soc/qcedev@1de0000`) | base/vendor/securemsm-kernel/crypto-qti/qcedev_smmu.c. Reads: interconnect `data_path` | The crypto engine. The driver only maps buffers for it, TrustZone runs the engine, so the registers, the interrupt and the BAM pipe properties are not read. See C4 for the fault model. | ok |
 
 ## Findings
 
