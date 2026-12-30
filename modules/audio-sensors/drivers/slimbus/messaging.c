@@ -45,6 +45,9 @@ void slim_msg_response(struct slim_controller *ctrl, u8 *reply, u8 tid, u8 len)
 	}
 
 	idr_remove(&ctrl->tid_idr, txn->tid);
+	/* The buffer holds num_bytes, whatever length the reply claims */
+	if (len > msg->num_bytes)
+		len = msg->num_bytes;
 	memcpy_fromio(msg->rbuf, reply, len);
 	if (txn->comp)
 		complete(txn->comp);
